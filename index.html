@@ -256,7 +256,7 @@
                     </div>
                     <div class="flex items-center gap-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 px-3 py-1.5 rounded-xl text-xs font-semibold">
                         <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                        <span>Database Terhubung</span>
+                        <span id="cloud-status-badge">Database Lokal</span>
                     </div>
                 </div>
             </div>
@@ -929,6 +929,19 @@
                                 <input type="number" id="setting-late-minutes" value="15" min="0" max="60" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-semibold">
                             </div>
 
+                            <div class="pt-2 border-t border-slate-100 space-y-2">
+                                <label class="block text-xs font-bold text-blue-950">URL Web App Google Apps Script (Database Google Sheets)</label>
+                                <input type="url" id="setting-gas-url" placeholder="https://script.google.com/macros/s/.../exec" class="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-900">
+                                <div class="grid grid-cols-2 gap-2 pt-1">
+                                    <button type="button" onclick="syncToGoogleSheets(null, true)" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs py-2.5 px-3 rounded-xl transition flex items-center justify-center gap-1.5">
+                                        <i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i> Kirim ke Sheets
+                                    </button>
+                                    <button type="button" onclick="pullFromGoogleSheets(true)" class="bg-sky-600 hover:bg-sky-700 text-white font-semibold text-xs py-2.5 px-3 rounded-xl transition flex items-center justify-center gap-1.5">
+                                        <i data-lucide="cloud-download" class="w-3.5 h-3.5"></i> Tarik dari Sheets
+                                    </button>
+                                </div>
+                            </div>
+
                             <button onclick="saveAppSettings()" class="w-full bg-blue-900 hover:bg-blue-800 text-white font-semibold text-xs py-3 rounded-xl shadow transition">
                                 Simpan Konfigurasi Akademik
                             </button>
@@ -1182,6 +1195,7 @@
                 tahunPelajaran: '2026–2027',
                 semester: '1',
                 lateLimitMinutes: 15,
+                gasWebAppUrl: '',
                 guru: 'IRMA ARIDHA, S.Pd.I',
                 guruNip: '-',
                 guruQrText: '',
@@ -1233,58 +1247,138 @@
             localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
         }
 
-        function addAuditLog(message) {
-            const stamp = `${getTodayISO()} ${getCurrentTimeStr()}`;
-            appData.auditLogs.unshift(`[${stamp}] ${message}`);
-            if (appData.auditLogs.length > 50) appData.auditLogs.pop();
-            saveDatabase();
+        function updateCloudBadge(text, isOnline = false) {
+            const badge = document.getElementById('cloud-status-badge');
+            if (!badge) return;
+            badge.textContent = text;
         }
 
-        // ==========================================
-        // 2. UI UTILITIES & NAVIGATION
-        // ==========================================
-        function showToast(title, message, type = 'success') {
-            const container = document.getElementById('toast-container');
-            const colors = {
-                success: 'bg-emerald-900 border-emerald-700 text-white',
-                warning: 'bg-amber-900 border-amber-700 text-white',
-                error: 'bg-rose-900 border-rose-700 text-white',
-                info: 'bg-blue-950 border-blue-800 text-white'
-            };
-            const icons = {
-                success: 'check-circle',
-                warning: 'alert-triangle',
-                error: 'x-octagon',
-                info: 'info'
-            };
+        async function syncToGoogleSheets(lastAttendance = null, showFeedback = false) {
+            const url = (appData.settings.gasWebAppUrl || '').trim();
+            if (!url) {
+                if (showFeedback) {
+                    showToast('URL Belum Diisi', 'Masukkan URL Web App Google Apps Script terlebih dahulu.', 'warning');
+                }
+                return;
+            }
 
-            const toast = document.createElement('div');
-            toast.className = `pointer-events-auto p-3.5 rounded-xl border shadow-xl flex items-start gap-3 transition-all duration-300 transform translate-x-0 ${colors[type] || colors.info}`;
-            toast.innerHTML = `
-                <i data-lucide="${icons[type]}" class="w-5 h-5 shrink-0 mt-0.5 text-emerald-300"></i>
-                <div class="flex-1 min-w-0">
-                    <p class="font-bold text-xs">${title}</p>
-                    <p class="text-[11px] opacity-90 mt-0.5">${message}</p>
-                </div>
-            `;
-            container.appendChild(toast);
-            lucide.createIcons();
-            setTimeout(() => {
-                toast.classList.add('opacity-0', 'translate-x-4');
-                setTimeout(() => toast.remove(), 300);
-            }, 3500);
+            try {
+                updateCloudBadge('Menyimpan ke Sheets...', true);
+                await fetch(url, {
+                    method: 'POST',
+                    mode: 'no-cors',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        data: appData,
+                        lastAttendance: lastAttendance
+                    })
+                });
+                updateCloudBadge('Google Sheets Aktif', true);
+                if (showFeedback) {
+                    showToast('Tersimpan ke Google Sheets', 'Data database telah dikirim ke Google Sheets.', 'success');
+                }
+            } catch (err) {
+                updateCloudBadge('Gagal Sync Sheets', false);
+                if (showFeedback) {
+                    showToast('Gagal Sinkronisasi', 'Periksa koneksi internet atau URL Google Apps Script.', 'error');
+                }
+            }
         }
 
-        function toggleSidebar(open) {
+        async function pullFromGoogleSheets(showFeedback = false) {
+            const url = (appData.settings.gasWebAppUrl || '').trim();
+            if (!url) {
+                if (showFeedback) {
+                    showToast('URL Belum Diisi', 'Masukkan URL Web App Google Apps Script terlebih dahulu.', 'warning');
+                }
+                return;
+            }
+
+            try {
+                updateCloudBadge('Mengambil data Sheets...', true);
+                const res = await fetch(url, { method: 'GET' });
+                const json = await res.json();
+                if (json && json.ok && json.data) {
+                    appData = {
+                        ...appData,
+                        ...json.data,
+                        settings: {
+                            ...appData.settings,
+                            ...(json.data.settings || {}),
+                            gasWebAppUrl: url
+                        }
+                    };
+                    saveDatabase();
+                    syncGlobalLabels();
+                    renderSettingsView();
+                    updateCloudBadge('Google Sheets Aktif', true);
+                    if (showFeedback) {
+                        showToast('Data Diperbarui', 'Database lokal berhasil disinkronkan dari Google Sheets.', 'success');
+                    }
+                } else if (showFeedback) {
+                    showToast('Sheets Masih Kosong', 'Belum ada data tersimpan di Google Sheets.', 'info');
+                }
+            } catch (err) {
+                updateCloudBadge('Gagal Tarik Sheets', false);
+                if (showFeedback) {
+                    showToast('Gagal Mengambil Data', 'Pastikan akses Web App diatur ke "Anyone" dan URL valid.', 'error');
+                }
+            }
+        }
+
+        function toggleSidebar(show) {
             const sidebar = document.getElementById('sidebar');
             const overlay = document.getElementById('sidebar-overlay');
-            if (open) {
+            if (!sidebar || !overlay) return;
+
+            const shouldOpen = typeof show === 'boolean'
+                ? show
+                : sidebar.classList.contains('-translate-x-full');
+
+            if (shouldOpen) {
                 sidebar.classList.remove('-translate-x-full');
                 overlay.classList.remove('hidden');
             } else {
                 sidebar.classList.add('-translate-x-full');
                 overlay.classList.add('hidden');
             }
+        }
+
+        function addAuditLog(message) {
+            const timestamp = `${getTodayISO()} ${getCurrentTimeStr()}`;
+            if (!Array.isArray(appData.auditLogs)) {
+                appData.auditLogs = [];
+            }
+            appData.auditLogs.unshift(`[${timestamp}] ${message}`);
+            if (appData.auditLogs.length > 100) {
+                appData.auditLogs = appData.auditLogs.slice(0, 100);
+            }
+        }
+
+        function showToast(title, message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+
+            const styles = {
+                success: 'bg-emerald-900 border-emerald-500 text-emerald-50',
+                warning: 'bg-amber-900 border-amber-400 text-amber-50',
+                error: 'bg-rose-900 border-rose-500 text-rose-50',
+                info: 'bg-blue-950 border-blue-500 text-blue-50'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `pointer-events-auto border-l-4 rounded-xl px-4 py-3 shadow-xl transition-all duration-300 ${styles[type] || styles.info}`;
+            toast.innerHTML = `
+                <p class="text-xs font-bold">${title}</p>
+                <p class="text-[11px] opacity-90 mt-0.5">${message}</p>
+            `;
+
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-x-4');
+                setTimeout(() => toast.remove(), 300);
+            }, 3500);
         }
 
         document.getElementById('mobile-menu-btn').addEventListener('click', () => toggleSidebar(true));
@@ -1471,6 +1565,18 @@
             }
 
             saveDatabase();
+            const stuName = student.nama;
+            syncToGoogleSheets({
+                date: targetDate,
+                tp: tp,
+                semester: sem,
+                kelas: student.kelas,
+                studentId: student.id,
+                studentName: stuName,
+                status: finalStatus,
+                method: method,
+                updatedBy: appData.settings.guru
+            }, false);
             return { ok: true, student, status: finalStatus, time: currentTime, method };
         }
 
@@ -2359,7 +2465,7 @@
             document.getElementById('setting-tp').value = s.tahunPelajaran;
             document.getElementById('setting-sem').value = s.semester;
             document.getElementById('setting-late-minutes').value = s.lateLimitMinutes;
-
+            document.getElementById('setting-gas-url').value = s.gasWebAppUrl || '';
             // School Kop & Signature Settings
             document.getElementById('set-kop-1').value = s.kopBaris1 || '';
             document.getElementById('set-kop-2').value = s.kopBaris2 || '';
@@ -2444,11 +2550,15 @@
             appData.settings.tahunPelajaran = document.getElementById('setting-tp').value;
             appData.settings.semester = document.getElementById('setting-sem').value;
             appData.settings.lateLimitMinutes = parseInt(document.getElementById('setting-late-minutes').value, 10) || 15;
+            appData.settings.gasWebAppUrl = document.getElementById('setting-gas-url').value.trim();
 
             addAuditLog(`Pengaturan diubah: TP ${appData.settings.tahunPelajaran}, Semester ${appData.settings.semester}`);
             saveDatabase();
             syncGlobalLabels();
-            showToast('Pengaturan Disimpan', 'Tahun pelajaran dan semester aktif berhasil diperbarui.', 'success');
+            if (appData.settings.gasWebAppUrl) {
+                syncToGoogleSheets(null, false);
+            }
+            showToast('Pengaturan Disimpan', 'Konfigurasi akademik dan koneksi Google Sheets berhasil disimpan.', 'success');
         }
 
         function downloadBackupJSON() {
@@ -2483,6 +2593,10 @@
         window.onload = function() {
             loadDatabase();
             lucide.createIcons();
+
+            if (appData.settings && appData.settings.gasWebAppUrl) {
+                pullFromGoogleSheets(false);
+            }
 
             if (sessionStorage.getItem('PAI_AUTH') === '1') {
                 document.getElementById('login-screen').classList.add('hidden');
